@@ -1,26 +1,143 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: #f4f0e7;
+  --color-surface: #fffcf6;
+  --color-primary: #29483b;
+  --color-primary-hover: #1f392e;
+  --color-secondary: #78917b;
+  --color-ink: #172a24;
+  --color-muted-ink: #4b6157;
+  --color-border: #e4ded2;
+  --color-accent: #c28e59;
+  --color-accent-hover: #a97847;
+
+  --font-sans: var(--font-plus-jakarta-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-lora), ui-serif, Georgia, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    background-color: var(--color-background);
+    color: var(--color-ink);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-background);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(120, 145, 123, 0.14), transparent),
+      radial-gradient(ellipse 60% 40% at 100% 100%, rgba(194, 142, 89, 0.08), transparent);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Accessible, organic custom range slider */
+.rb-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill, #29483b) 0%,
+    var(--slider-fill, #29483b) var(--progress, 0%),
+    #e4ded2 var(--progress, 0%),
+    #e4ded2 100%
+  );
+  outline: none;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.rb-slider:focus-visible {
+  box-shadow: 0 0 0 3px rgba(194, 142, 89, 0.35);
+}
+
+.rb-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--slider-thumb, #29483b);
+  border: 2.5px solid #fffcf6;
+  box-shadow: 0 1px 4px rgba(23, 42, 36, 0.24);
+  cursor: grab;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.rb-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+.rb-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.04);
+}
+
+.rb-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--slider-thumb, #29483b);
+  border: 2.5px solid #fffcf6;
+  box-shadow: 0 1px 4px rgba(23, 42, 36, 0.24);
+  cursor: grab;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.rb-slider::-moz-range-thumb:hover {
+  transform: scale(1.1);
+}
+
+.rb-slider.is-muted {
+  --slider-fill: #78917b;
+  --slider-thumb: #78917b;
+  opacity: 0.6;
+}
+
+.rb-slider.is-idle {
+  --slider-fill: #78917b;
+  --slider-thumb: #a7b4a8;
+}
+
+.rb-slider.is-master {
+  --slider-fill: #29483b;
+  --slider-thumb: #29483b;
+}
+
+/* Subtle horizontal scrollbar hide for category pills on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes rb-wave {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.rb-eq-bar {
+  transform-origin: bottom;
+  animation: rb-wave 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-eq-bar {
+    animation: none;
+    transform: scaleY(0.75);
+  }
 }
