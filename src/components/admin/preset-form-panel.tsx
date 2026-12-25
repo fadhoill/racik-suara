@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+  
+import { useEffect, useRef, useState, startTransition } from "react";
 import { useActionState } from "react";
 import { Loader2, Plus, Save, Trash2, X } from "lucide-react";
 import { createPresetAction, updatePresetAction } from "@/app/admin/actions";
@@ -106,7 +107,9 @@ export function PresetFormPanel({
 
     const formData = new FormData(event.currentTarget);
     formData.set("entries", JSON.stringify(entries));
-    formAction(formData);
+    startTransition(() => {
+      formAction(formData);
+    });
   }
 
   const errorMessage =

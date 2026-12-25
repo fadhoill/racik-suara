@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ChevronDown,
   Download,
+  Loader2,
   Pause,
   Play,
   Volume2,
@@ -20,6 +21,7 @@ interface MasterPlayerBarProps {
   activePresetName: string | null;
   playheadSec: number;
   timelineDurationSec: number;
+  isPresetLoading?: boolean;
   onTogglePlayAll: () => void;
   onMasterVolumeChange: (volume: number) => void;
   onOpenExport: (format: ExportFormat) => void;
@@ -32,6 +34,7 @@ export function MasterPlayerBar({
   activePresetName,
   playheadSec,
   timelineDurationSec,
+  isPresetLoading = false,
   onTogglePlayAll,
   onMasterVolumeChange,
   onOpenExport,
@@ -69,16 +72,25 @@ export function MasterPlayerBar({
 
   return (
     <div className="sticky top-0 z-40 w-full border-b border-border/60 bg-background/95 backdrop-blur">
-      <div className="mx-auto flex w-full max-w-5xl items-center gap-2.5 px-4 py-2.5 sm:gap-4 sm:px-6">
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-2.5 px-4 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-6">
         {/* Play / Pause All */}
         <button
           type="button"
           onClick={onTogglePlayAll}
-          disabled={activeCount === 0}
-          aria-label={isPlaying ? "Jeda semua suara" : "Putar semua suara"}
+          disabled={activeCount === 0 || isPresetLoading}
+          aria-busy={isPresetLoading}
+          aria-label={
+            isPresetLoading
+              ? "Sedang memuat preset"
+              : isPlaying
+                ? "Jeda semua suara"
+                : "Putar semua suara"
+          }
           className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-surface shadow-[0_4px_12px_rgba(41,72,59,0.3)] transition-all hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:bg-secondary/45 disabled:shadow-none sm:h-11 sm:w-11"
         >
-          {isPlaying ? (
+          {isPresetLoading ? (
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+          ) : isPlaying ? (
             <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
           ) : (
             <Play
@@ -101,15 +113,17 @@ export function MasterPlayerBar({
             </span>
             <span className="hidden md:inline">
               {" · "}
-              {activeCount === 0
-                ? "Belum ada clip aktif"
-                : `${activeCount} clip aktif · ${isPlaying ? "Sedang diputar" : "Dijeda"}`}
+              {isPresetLoading
+                ? "Memuat preset..."
+                : activeCount === 0
+                  ? "Belum ada clip aktif"
+                  : `${activeCount} clip aktif · ${isPlaying ? "Sedang diputar" : "Dijeda"}`}
             </span>
           </p>
         </div>
 
         {/* Master Volume */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="order-last flex w-full min-w-0 items-center gap-1.5 sm:order-0 sm:w-auto sm:shrink-0 sm:gap-2">
           {masterVolume === 0 ? (
             <VolumeX
               className="h-4 w-4 shrink-0 text-secondary"
@@ -122,7 +136,7 @@ export function MasterPlayerBar({
             />
           )}
 
-          <div className="w-20 shrink-0 sm:w-36 md:w-44">
+          <div className="min-w-0 flex-1 sm:w-36 sm:flex-none sm:shrink-0 md:w-44">
             <input
               type="range"
               min={0}
@@ -150,10 +164,11 @@ export function MasterPlayerBar({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-label="Ekspor audio"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-accent px-3 py-2 text-xs font-semibold text-surface shadow-[0_4px_12px_rgba(194,142,89,0.32)] transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:bg-border disabled:text-secondary disabled:shadow-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
+            title="Ekspor audio"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-accent px-2.5 py-2 text-xs font-semibold text-surface shadow-[0_4px_12px_rgba(194,142,89,0.32)] transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:bg-border disabled:text-secondary disabled:shadow-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
-            <span>Ekspor</span>
+            <span className="hidden sm:inline">Ekspor</span>
             <ChevronDown
               className={`h-3.5 w-3.5 transition-transform ${menuOpen ? "rotate-180" : ""}`}
               aria-hidden="true"

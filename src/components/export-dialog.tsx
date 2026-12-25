@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download, Loader2, X } from "lucide-react";
-import { EXPORT_DURATION_OPTIONS, EXPORT_FORMAT_OPTIONS, estimateExportSizeMb, getExportFormatOption } from "@/lib/constants";
+import { EXPORT_FORMAT_OPTIONS, estimateExportSizeMb, getExportFormatOption } from "@/lib/constants";
 import {
   renderMixToAudio,
   triggerBlobDownload,
@@ -17,17 +17,10 @@ interface ExportDialogProps {
   mixName: string;
   activeClips: ExportClipInput[];
   masterVolume: number;
-  timelineDurationSec: number;
+  durationSec: number;
   initialFormat: ExportFormat;
   getAudioEngine: () => AudioEngine | null;
   onClose: () => void;
-}
-
-function pickDurationForTimeline(timelineDurationSec: number): number {
-  const match = EXPORT_DURATION_OPTIONS.find(
-    (opt) => opt.seconds >= timelineDurationSec,
-  );
-  return match?.seconds ?? EXPORT_DURATION_OPTIONS[EXPORT_DURATION_OPTIONS.length - 1].seconds;
 }
 
 export function ExportDialog({
@@ -35,14 +28,11 @@ export function ExportDialog({
   mixName,
   activeClips,
   masterVolume,
-  timelineDurationSec,
+  durationSec,
   initialFormat,
   getAudioEngine,
   onClose,
 }: ExportDialogProps) {
-  const [selectedSeconds, setSelectedSeconds] = useState<number>(() =>
-    pickDurationForTimeline(timelineDurationSec),
-  );
   const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [stage, setStage] = useState<ExportStage>("idle");
   const [progress, setProgress] = useState(0);
@@ -62,10 +52,9 @@ export function ExportDialog({
       setDetail("");
       setErrorMessage(null);
     } else {
-      setSelectedSeconds(pickDurationForTimeline(timelineDurationSec));
       setFormat(initialFormat);
     }
-  }, [open, timelineDurationSec, initialFormat]);
+  }, [open, initialFormat]);
 
   useEffect(() => {
     if (!isBusy) return;
@@ -88,12 +77,12 @@ export function ExportDialog({
 
   if (!open) return null;
 
-  const durationOption =
-    EXPORT_DURATION_OPTIONS.find((opt) => opt.seconds === selectedSeconds) ??
-    EXPORT_DURATION_OPTIONS[0];
   const formatOption = getExportFormatOption(format);
+  const hasClipRange = activeClips.length > 0 && durationSec > 0;
+  const durationShortLabel = `${Math.max(1, Math.round(durationSec))}s`;
 
   const handleStartExport = async () => {
+    if (!hasClipRange) return;
     setErrorMessage(null);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -102,13 +91,13 @@ export function ExportDialog({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
-    const filename = `racik-bunyi-${safeSlug || "kustom"}-${durationOption.shortLabel}.${formatOption.extension}`;
+    const filename = `racik-bunyi-${safeSlug || "kustom"}-${durationShortLabel}.${formatOption.extension}`;
 
     try {
       const blob = await renderMixToAudio({
         clips: activeClips,
         masterVolume,
-        durationSec: selectedSeconds,
+        durationSec,
         format,
         filename,
         audioEngine: getAudioEngine(),
@@ -216,54 +205,34 @@ export function ExportDialog({
           </div>
         </div>
 
-        {/* Pilihan durasi */}
+        {/* Durasi aktual otomatis dari clip */}
         <div className="mt-5 space-y-2.5">
           <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
-            Pilih Durasi
+            Durasi Ekspor
           </p>
-          <div className="grid grid-cols-3 gap-2.5">
-            {EXPORT_DURATION_OPTIONS.map((option) => {
-              const selected = option.seconds === selectedSeconds;
-              return (
-                <button
-                  key={option.seconds}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setSelectedSeconds(option.seconds)}
-                  aria-pressed={selected}
-                  className={`flex cursor-pointer flex-col items-center gap-0.5 rounded-2xl border px-3 py-3 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-not-allowed disabled:opacity-60 ${
-                    selected
-                      ? "border-primary bg-primary text-surface shadow-[0_4px_12px_rgba(41,72,59,0.2)]"
-                      : "border-border bg-background/60 text-ink hover:border-secondary"
-                  }`}
-                >
-                  <span className="text-sm font-semibold">{option.label}</span>
-                  <span
-                    className={`text-[11px] tabular-nums ${
-                      selected ? "text-surface/80" : "text-secondary"
-                    }`}
-                  >
-                    ~{estimateExportSizeMb(option.seconds, format)} MB
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {selectedSeconds >= 600 && (
-            <p className="rounded-xl bg-accent/12 px-3 py-2 text-[11px] leading-relaxed text-[#7c5127]">
-              Durasi 10 menit memerlukan memori browser lebih besar (~212 MB saat
-              render) dan encoding MP3 memakan waktu lebih lama. Disarankan
-              memakai perangkat desktop.
+          <div className="rounded-2xl border border-border bg-background/60 px-3.5 py-3">
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <span className="font-semibold tabular-nums text-ink">
+                {formatTimecode(durationSec)}
+              </span>
+              <span className="tabular-nums text-secondary">
+                estimasi ~{estimateExportSizeMb(durationSec, format)} MB
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-secondary">
+              Dihitung otomatis dari akhir clip paling kanan (00:00 –{" "}
+              {formatTimecode(durationSec)}), mengikuti geser, trim, tambah, dan
+              hapus clip.
             </p>
-          )}
+          </div>
         </div>
 
         {/* Ringkasan clip aktif */}
         <div className="mt-5 rounded-2xl border border-border bg-background/55 p-3.5">
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="font-semibold text-ink">
-              {activeClips.length} clip aktif · timeline{" "}
-              {formatTimecode(timelineDurationSec)}
+              {activeClips.length} clip aktif · durasi{" "}
+              {formatTimecode(durationSec)}
             </span>
             <span className="tabular-nums text-secondary">
               Master {masterVolume}%
@@ -333,7 +302,7 @@ export function ExportDialog({
           <button
             type="button"
             onClick={handleStartExport}
-            disabled={isBusy || activeClips.length === 0}
+            disabled={isBusy || !hasClipRange}
             className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-surface shadow-[0_4px_12px_rgba(194,142,89,0.3)] transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isBusy ? (

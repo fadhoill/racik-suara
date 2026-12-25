@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   AudioWaveform,
+  Loader2,
   Plus,
   Layers,
+  RefreshCw,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
@@ -22,6 +25,7 @@ import {
   MIN_CLIP_SEC,
 } from "@/lib/constants";
 import {
+  clipEndSec,
   createClipId,
   createClipFromSound,
   duplicateClip,
@@ -75,7 +79,11 @@ async function buildPresetClips(
   catalog: CatalogDTO,
   preset: PresetDTO,
   getEngine: () => AudioEngine | null,
-): Promise<{ clips: TimelineClip[]; requiredDurationSec: number }> {
+): Promise<{
+  clips: TimelineClip[];
+  requiredDurationSec: number;
+  failedSounds: SoundDTO[];
+}> {
   const soundById = new Map(catalog.sounds.map((s) => [s.id, s]));
   const entries: Array<{ sound: SoundDTO; volume: number }> = [];
   for (const entry of preset.sounds) {
@@ -86,6 +94,11 @@ async function buildPresetClips(
   const durations = await Promise.all(
     entries.map((entry) => resolveContentDurationSec(entry.sound, getEngine)),
   );
+
+  const engine = getEngine();
+  const failedSounds = entries
+    .filter((entry) => engine && !engine.getCachedAsset(entry.sound.id))
+    .map((entry) => entry.sound);
 
   let requiredDurationSec = 0;
   const clips: TimelineClip[] = entries.map((entry, index) => {
@@ -102,7 +115,7 @@ async function buildPresetClips(
     };
   });
 
-  return { clips, requiredDurationSec };
+  return { clips, requiredDurationSec, failedSounds };
 }
 
 function findInitialPreset(
@@ -140,6 +153,16 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
   const [soundStatus, setSoundStatus] = useState<
     Record<string, SoundLoadInfo>
   >({});
+  const [presetLoading, setPresetLoading] = useState<{
+    slug: string;
+    name: string;
+    soundIds: string[];
+  } | null>(null);
+  const [presetError, setPresetError] = useState<{
+    preset: PresetDTO;
+    soundIds: string[];
+    message: string;
+  } | null>(null);
 
   const engineRef = useRef<AudioEngine | null>(null);
   const didAutoApplyRef = useRef(false);
@@ -182,10 +205,77 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     setTimelineDurationSec(nextDuration);
   }, []);
 
+  const applyPreset = useCallback(
+    async (preset: PresetDTO) => {
+      const generation = ++presetLoadGenRef.current;
+      const soundIds: string[] = [];
+      for (const entry of preset.sounds) {
+        if (soundById.has(entry.soundId) && !soundIds.includes(entry.soundId)) {
+          soundIds.push(entry.soundId);
+        }
+      }
+
+      setActivePresetSlug(preset.slug);
+      setSelectedClipIds([]);
+      setPlayheadSec(0);
+      setPresetError(null);
+      setPresetLoading({ slug: preset.slug, name: preset.name, soundIds });
+
+      const {
+        clips: presetClips,
+        requiredDurationSec,
+        failedSounds,
+      } = await buildPresetClips(catalog, preset, () => engineRef.current);
+      if (generation !== presetLoadGenRef.current) return;
+
+      applyTimelineDuration(
+        Math.max(
+          timelineDurationRef.current,
+          DEFAULT_TIMELINE_DURATION_SEC,
+          roundSec(requiredDurationSec),
+        ),
+      );
+      applyClips(presetClips);
+
+      if (failedSounds.length > 0) {
+        setPresetLoading(null);
+        setPresetError({
+          preset,
+          soundIds,
+          message: `Gagal memuat ${failedSounds.length} dari ${soundIds.length} suara (${failedSounds
+            .map((sound) => sound.name)
+            .join(", ")}).`,
+        });
+        return;
+      }
+
+      setPresetLoading(null);
+      const engine = engineRef.current;
+      if (engine) {
+        engine.seek(0);
+        void engine.playFrom(0).then((started) => {
+          if (started) setIsPlaying(true);
+        });
+      }
+    },
+    [catalog, soundById, applyClips, applyTimelineDuration],
+  );
+
   // Keep the ref aligned with any direct clip state updates (volume, mute, ...)
   useEffect(() => {
     clipsRef.current = clips;
   }, [clips]);
+
+  // Auto-dismiss preset error once every sound of the preset has loaded
+  useEffect(() => {
+    if (!presetError) return;
+    const allReady =
+      presetError.soundIds.length > 0 &&
+      presetError.soundIds.every(
+        (id) => soundStatus[id]?.status === "ready",
+      );
+    if (allReady) setPresetError(null);
+  }, [presetError, soundStatus]);
 
   useEffect(() => {
     const engine = new AudioEngine(handleStatusChange);
@@ -195,25 +285,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     // Seed engine with initial preset mix if user arrived via /mixer?preset=...
     if (!didAutoApplyRef.current && initialPreset) {
       didAutoApplyRef.current = true;
-      const generation = ++presetLoadGenRef.current;
-      void buildPresetClips(catalog, initialPreset, () => engineRef.current).then(
-        ({ clips: presetClips, requiredDurationSec }) => {
-          if (
-            generation !== presetLoadGenRef.current ||
-            engineRef.current !== engine
-          ) {
-            return;
-          }
-          applyTimelineDuration(
-            Math.max(DEFAULT_TIMELINE_DURATION_SEC, roundSec(requiredDurationSec)),
-          );
-          applyClips(presetClips);
-          engine.seek(0);
-          void engine.playFrom(0).then((started) => {
-            if (started) setIsPlaying(true);
-          });
-        },
-      );
+      void applyPreset(initialPreset);
     }
 
     return () => {
@@ -221,13 +293,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [
-    applyClips,
-    applyTimelineDuration,
-    catalog,
-    handleStatusChange,
-    initialPreset,
-  ]);
+  }, [applyPreset, handleStatusChange, initialPreset]);
 
   const ensurePlaying = useCallback(
     (fromSec?: number) => {
@@ -436,37 +502,8 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
   );
 
   const handleSelectPreset = useCallback(
-    async (preset: PresetDTO) => {
-      setActivePresetSlug(preset.slug);
-      setSelectedClipIds([]);
-      setPlayheadSec(0);
-
-      const generation = ++presetLoadGenRef.current;
-      const { clips: presetClips, requiredDurationSec } = await buildPresetClips(
-        catalog,
-        preset,
-        () => engineRef.current,
-      );
-      if (generation !== presetLoadGenRef.current) return;
-
-      applyTimelineDuration(
-        Math.max(
-          timelineDurationRef.current,
-          DEFAULT_TIMELINE_DURATION_SEC,
-          roundSec(requiredDurationSec),
-        ),
-      );
-      applyClips(presetClips);
-
-      const engine = engineRef.current;
-      if (engine) {
-        engine.seek(0);
-        void engine.playFrom(0).then((started) => {
-          if (started) setIsPlaying(true);
-        });
-      }
-    },
-    [catalog, applyClips, applyTimelineDuration],
+    (preset: PresetDTO) => applyPreset(preset),
+    [applyPreset],
   );
 
   const handleResetAll = useCallback(() => {
@@ -475,6 +512,8 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     setIsPlaying(false);
     setSelectedClipIds([]);
     setPlayheadSec(0);
+    setPresetLoading(null);
+    setPresetError(null);
     clipsRef.current = [];
     setClips([]);
     engineRef.current?.resetAll();
@@ -517,6 +556,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
   );
 
   const handleTogglePlayAll = useCallback(() => {
+    if (presetLoading) return;
     const engine = engineRef.current;
     if (!engine) return;
 
@@ -534,7 +574,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     void engine.playFrom(startAt).then((started) => {
       if (started) setIsPlaying(true);
     });
-  }, [isPlaying, playheadSec, timelineDurationSec]);
+  }, [isPlaying, playheadSec, timelineDurationSec, presetLoading]);
 
   const handleMasterVolumeChange = useCallback((volume: number) => {
     setMasterVolume(volume);
@@ -678,17 +718,33 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     return map;
   }, [clips]);
 
-  const { activeClipCount, exportClips } = useMemo(() => {
+  const { activeClipCount, exportClips, exportDurationSec } = useMemo(() => {
     const list: ExportClipInput[] = [];
+    let maxEndSec = 0;
     for (const clip of clips) {
       const sound = soundById.get(clip.soundId);
       if (!sound) continue;
       if (clip.volume > 0 && !clip.muted) {
         list.push({ ...clip, sound });
+        maxEndSec = Math.max(maxEndSec, clipEndSec(clip));
       }
     }
-    return { activeClipCount: list.length, exportClips: list };
+    return {
+      activeClipCount: list.length,
+      exportClips: list,
+      exportDurationSec: roundSec(maxEndSec),
+    };
   }, [clips, soundById]);
+
+  const presetLoadProgress = useMemo(() => {
+    if (!presetLoading) return null;
+    const total = presetLoading.soundIds.length;
+    let ready = 0;
+    for (const id of presetLoading.soundIds) {
+      if (soundStatus[id]?.status === "ready") ready++;
+    }
+    return { total, ready };
+  }, [presetLoading, soundStatus]);
 
 
   return (
@@ -720,7 +776,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleResetAll}
@@ -752,6 +808,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
             activePresetName={activePreset?.name ?? null}
             playheadSec={playheadSec}
             timelineDurationSec={timelineDurationSec}
+            isPresetLoading={presetLoading !== null}
             onTogglePlayAll={handleTogglePlayAll}
             onMasterVolumeChange={handleMasterVolumeChange}
             onOpenExport={(format) => {
@@ -772,18 +829,27 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
             </span>
             {catalog.presets.map((preset) => {
               const isSelected = activePresetSlug === preset.slug;
+              const isThisLoading = presetLoading?.slug === preset.slug;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   onClick={() => handleSelectPreset(preset)}
+                  disabled={presetLoading !== null}
                   aria-pressed={isSelected}
-                  className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
+                  aria-busy={isThisLoading}
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-not-allowed disabled:opacity-70 ${
                     isSelected
                       ? "border-accent bg-accent/15 text-[#7d5126]"
                       : "border-border bg-surface/80 text-ink hover:border-secondary/60"
                   }`}
                 >
+                  {isThisLoading && (
+                    <Loader2
+                      className="h-3 w-3 shrink-0 animate-spin text-accent"
+                      aria-hidden="true"
+                    />
+                  )}
                   {preset.name}
                 </button>
               );
@@ -791,12 +857,57 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
           </div>
         </section>
 
+        {/* Status pemuatan preset */}
+        {presetLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2.5 rounded-2xl border border-accent/40 bg-accent/10 px-3.5 py-2.5 text-xs text-[#7d5126]"
+          >
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            <span className="font-medium">
+              Memuat preset “{presetLoading.name}”...
+            </span>
+            <span className="tabular-nums text-secondary">
+              ({presetLoadProgress?.ready ?? 0}/{presetLoadProgress?.total ?? 0}{" "}
+              suara siap)
+            </span>
+          </div>
+        )}
+
+        {presetError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[#c0562b]/40 bg-[#c0562b]/10 px-3.5 py-2.5 text-xs text-[#8a452b]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="font-medium">
+              Preset “{presetError.preset.name}” gagal dimuat. {presetError.message}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSelectPreset(presetError.preset)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#c0562b]/40 bg-surface px-2.5 py-1 text-[11px] font-semibold text-[#8a452b] transition-colors hover:bg-[#c0562b]/10"
+            >
+              <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={() => setPresetError(null)}
+              className="ml-auto cursor-pointer text-[11px] font-medium text-[#8a452b] underline underline-offset-2"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
 
         {/* Timeline */}
         <section aria-labelledby="timeline-heading" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-primary" aria-hidden="true" />
+            <div className="flex min-w-0 items-center gap-2">
+              <Layers className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
               <h2
                 id="timeline-heading"
                 className="font-serif text-lg font-medium text-ink sm:text-xl"
@@ -813,7 +924,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
                 </span>
               )}
               <div
-                className="flex items-center gap-1"
+                className="flex flex-wrap items-center gap-1"
                 role="group"
                 aria-label="Durasi timeline"
               >
@@ -925,7 +1036,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
         mixName={activePreset?.name ?? "kustom"}
         activeClips={exportClips}
         masterVolume={masterVolume}
-        timelineDurationSec={timelineDurationSec}
+        durationSec={exportDurationSec}
         initialFormat={exportFormat}
         getAudioEngine={getAudioEngine}
         onClose={() => setExportOpen(false)}

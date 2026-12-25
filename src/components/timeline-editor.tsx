@@ -96,6 +96,30 @@ export function TimelineEditor({
     return items;
   }, [durationSec, pxPerSec]);
 
+  // Group clip per soundId; urutan lane mengikuti kemunculan pertama soundId
+  const lanes = useMemo(() => {
+    const grouped = new Map<string, TimelineClipModel[]>();
+    for (const clip of clips) {
+      const existing = grouped.get(clip.soundId);
+      if (existing) {
+        existing.push(clip);
+      } else {
+        grouped.set(clip.soundId, [clip]);
+      }
+    }
+    const items: Array<{
+      soundId: string;
+      sound: SoundDTO;
+      laneClips: TimelineClipModel[];
+    }> = [];
+    for (const [soundId, laneClips] of grouped) {
+      const sound = soundById.get(soundId);
+      if (!sound) continue;
+      items.push({ soundId, sound, laneClips });
+    }
+    return items;
+  }, [clips, soundById]);
+
   // Keep playhead visible while playing
   useEffect(() => {
     if (!isPlaying) return;
@@ -156,12 +180,14 @@ export function TimelineEditor({
       </div>
 
       <div ref={scrollRef} className="overflow-x-auto">
-        <div style={{ width: TIMELINE_LANE_HEADER_WIDTH + trackWidth }}>
+        <div
+          className="[--lane-header-w:128px] sm:[--lane-header-w:176px]"
+          style={{ width: `calc(var(--lane-header-w) + ${trackWidth}px)` }}
+        >
           {/* Ruler */}
           <div className="flex border-b border-border bg-background/60">
             <div
-              className="sticky left-0 z-30 flex shrink-0 items-center border-r border-border bg-background/95 px-3 text-[10px] font-semibold tracking-wider text-secondary uppercase"
-              style={{ width: TIMELINE_LANE_HEADER_WIDTH, height: 32 }}
+              className="sticky left-0 z-30 flex h-8 w-(--lane-header-w) shrink-0 items-center border-r border-border bg-background/95 px-2.5 text-[10px] font-semibold tracking-wider text-secondary uppercase sm:px-3"
             >
               Waktu
             </div>
@@ -204,30 +230,46 @@ export function TimelineEditor({
           </div>
 
 
-          {/* Lanes: satu lane per clip */}
+          {/* Lanes: satu lane per soundId (1 track = 1 jenis suara) */}
           <div className="relative">
-            {clips.map((clip, index) => {
-              const sound = soundById.get(clip.soundId);
-              if (!sound) return null;
+            {lanes.map(({ soundId, sound, laneClips }, index) => {
               const status = soundStatus[sound.id];
               const isLoading = status?.status === "loading";
               const isError = status?.status === "error";
-              const isSelected = selectedClipIds.has(clip.id);
               const Icon = getSoundIcon(sound.icon);
+
+              const selectedLaneClips = laneClips.filter((c) =>
+                selectedClipIds.has(c.id),
+              );
+              const playheadClip = laneClips.find(
+                (c) =>
+                  playheadSec >= c.startSec &&
+                  playheadSec <= c.startSec + c.durationSec,
+              );
+              const selectedAtPlayhead = selectedLaneClips.find(
+                (c) =>
+                  playheadSec >= c.startSec &&
+                  playheadSec <= c.startSec + c.durationSec,
+              );
+              const activeClip =
+                selectedAtPlayhead ??
+                selectedLaneClips[0] ??
+                playheadClip ??
+                laneClips[0];
+              const isLaneAudible = laneClips.some(
+                (c) => c.volume > 0 && !c.muted,
+              );
 
               return (
                 <div
-                  key={clip.id}
+                  key={soundId}
                   className="flex border-b border-border/60 last:border-b-0"
                   style={{ height: LANE_HEIGHT }}
                 >
                   {/* Lane header (sticky saat scroll horizontal) */}
-                  <div
-                    className="sticky left-0 z-40 flex shrink-0 flex-col justify-center gap-1 border-r border-border bg-surface/95 px-2.5"
-                    style={{ width: TIMELINE_LANE_HEADER_WIDTH }}
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="w-4 shrink-0 text-[10px] font-semibold tabular-nums text-secondary">
+                  <div className="sticky left-0 z-40 flex w-(--lane-header-w) shrink-0 flex-col justify-center gap-1 border-r border-border bg-surface/95 px-2 sm:px-2.5">
+                    <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+                      <span className="w-3.5 shrink-0 text-[9px] font-semibold tabular-nums text-secondary sm:w-4 sm:text-[10px]">
                         {String(index + 1).padStart(2, "0")}
                       </span>
                       {isLoading ? (
@@ -238,14 +280,12 @@ export function TimelineEditor({
                       ) : (
                         <Icon
                           className={`h-3.5 w-3.5 shrink-0 ${
-                            clip.volume > 0 && !clip.muted
-                              ? "text-primary"
-                              : "text-secondary"
+                            isLaneAudible ? "text-primary" : "text-secondary"
                           }`}
                           aria-hidden="true"
                         />
                       )}
-                      <span className="truncate text-[11px] font-semibold text-ink">
+                      <span className="truncate text-[10px] font-semibold text-ink sm:text-[11px]">
                         {sound.name}
                       </span>
                     </div>
@@ -262,10 +302,10 @@ export function TimelineEditor({
                         Muat Ulang
                       </button>
                     ) : (
-                      <div className="flex items-center gap-1">
+                      <div className="hidden items-center gap-1 sm:flex">
                         <button
                           type="button"
-                          onClick={() => onSplitClip(clip.id, playheadSec)}
+                          onClick={() => onSplitClip(activeClip.id, playheadSec)}
                           aria-label={`Potong ${sound.name} di posisi playhead`}
                           title="Potong di playhead (S)"
                           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-secondary transition-colors hover:border-accent hover:text-[#8a5b2d]"
@@ -274,7 +314,7 @@ export function TimelineEditor({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDuplicateClip(clip.id)}
+                          onClick={() => onDuplicateClip(activeClip.id)}
                           aria-label={`Duplikat ${sound.name}`}
                           title="Duplikat clip (Ctrl+D)"
                           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-secondary transition-colors hover:border-primary/40 hover:text-primary"
@@ -283,7 +323,7 @@ export function TimelineEditor({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteClip(clip.id)}
+                          onClick={() => onDeleteClip(activeClip.id)}
                           aria-label={`Hapus ${sound.name} dari timeline`}
                           title="Hapus clip (Delete)"
                           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-secondary transition-colors hover:border-[#c0562b]/40 hover:text-[#8a452b]"
@@ -296,7 +336,7 @@ export function TimelineEditor({
 
 
 
-                  {/* Track area */}
+                  {/* Track area: semua clip dengan soundId sama */}
                   <div
                     className="relative shrink-0"
                     style={{
@@ -312,18 +352,21 @@ export function TimelineEditor({
                       onClearSelection();
                     }}
                   >
-                    <TimelineClip
-                      clip={clip}
-                      sound={sound}
-                      pxPerSec={pxPerSec}
-                      isSelected={isSelected}
-                      isPlaying={isPlaying}
-                      isLoading={isLoading}
-                      isError={isError}
-                      onSelect={onSelectClip}
-                      onMove={onMoveClip}
-                      onTrim={onTrimClip}
-                    />
+                    {laneClips.map((clip) => (
+                      <TimelineClip
+                        key={clip.id}
+                        clip={clip}
+                        sound={sound}
+                        pxPerSec={pxPerSec}
+                        isSelected={selectedClipIds.has(clip.id)}
+                        isPlaying={isPlaying}
+                        isLoading={isLoading}
+                        isError={isError}
+                        onSelect={onSelectClip}
+                        onMove={onMoveClip}
+                        onTrim={onTrimClip}
+                      />
+                    ))}
                   </div>
                 </div>
               );
@@ -333,7 +376,7 @@ export function TimelineEditor({
             <div
               className="pointer-events-none absolute inset-y-0 z-30 w-px bg-accent"
               style={{
-                left: TIMELINE_LANE_HEADER_WIDTH + playheadSec * pxPerSec,
+                left: `calc(var(--lane-header-w) + ${playheadSec * pxPerSec}px)`,
               }}
             >
               <span className="absolute top-0 -left-0.75 h-2 w-2 rotate-45 rounded-xs bg-accent" />
