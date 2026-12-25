@@ -2,15 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download, Loader2, X } from "lucide-react";
-import { EXPORT_DURATION_OPTIONS } from "@/lib/constants";
+import { EXPORT_DURATION_OPTIONS, EXPORT_FORMAT_OPTIONS, estimateExportSizeMb, getExportFormatOption } from "@/lib/constants";
 import {
-  renderMixToWav,
+  renderMixToAudio,
   triggerBlobDownload,
   type ExportClipInput,
 } from "@/lib/audio/offline-exporter";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { formatTimecode } from "@/lib/timeline";
-import type { ExportStage } from "@/types/soundscape";
+import type { ExportFormat, ExportStage } from "@/types/soundscape";
 
 interface ExportDialogProps {
   open: boolean;
@@ -18,6 +18,7 @@ interface ExportDialogProps {
   activeClips: ExportClipInput[];
   masterVolume: number;
   timelineDurationSec: number;
+  initialFormat: ExportFormat;
   getAudioEngine: () => AudioEngine | null;
   onClose: () => void;
 }
@@ -35,12 +36,14 @@ export function ExportDialog({
   activeClips,
   masterVolume,
   timelineDurationSec,
+  initialFormat,
   getAudioEngine,
   onClose,
 }: ExportDialogProps) {
   const [selectedSeconds, setSelectedSeconds] = useState<number>(() =>
     pickDurationForTimeline(timelineDurationSec),
   );
+  const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [stage, setStage] = useState<ExportStage>("idle");
   const [progress, setProgress] = useState(0);
   const [detail, setDetail] = useState("");
@@ -60,8 +63,9 @@ export function ExportDialog({
       setErrorMessage(null);
     } else {
       setSelectedSeconds(pickDurationForTimeline(timelineDurationSec));
+      setFormat(initialFormat);
     }
-  }, [open, timelineDurationSec]);
+  }, [open, timelineDurationSec, initialFormat]);
 
   useEffect(() => {
     if (!isBusy) return;
@@ -87,6 +91,7 @@ export function ExportDialog({
   const durationOption =
     EXPORT_DURATION_OPTIONS.find((opt) => opt.seconds === selectedSeconds) ??
     EXPORT_DURATION_OPTIONS[0];
+  const formatOption = getExportFormatOption(format);
 
   const handleStartExport = async () => {
     setErrorMessage(null);
@@ -97,13 +102,14 @@ export function ExportDialog({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
-    const filename = `racik-bunyi-${safeSlug || "kustom"}-${durationOption.shortLabel}.wav`;
+    const filename = `racik-bunyi-${safeSlug || "kustom"}-${durationOption.shortLabel}.${formatOption.extension}`;
 
     try {
-      const blob = await renderMixToWav({
+      const blob = await renderMixToAudio({
         clips: activeClips,
         masterVolume,
         durationSec: selectedSeconds,
+        format,
         filename,
         audioEngine: getAudioEngine(),
         signal: controller.signal,
@@ -163,8 +169,9 @@ export function ExportDialog({
               Ekspor Racikan Audio
             </h2>
             <p className="text-xs leading-relaxed text-muted-ink">
-              Dirender langsung di browser sebagai file <strong>.wav</strong> stereo
-              16-bit tanpa membebani server.
+              Dirender langsung di browser sebagai file{" "}
+              <strong>.{formatOption.extension}</strong> stereo tanpa membebani
+              server.
             </p>
           </div>
           <button
@@ -176,6 +183,37 @@ export function ExportDialog({
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
+        </div>
+
+        {/* Pilihan format */}
+        <div className="mt-5 space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+            Format File
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            {EXPORT_FORMAT_OPTIONS.map((option) => {
+              const selected = option.id === format;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setFormat(option.id)}
+                  aria-pressed={selected}
+                  className={`flex cursor-pointer flex-col items-center gap-0.5 rounded-2xl border px-3 py-3 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    selected
+                      ? "border-accent bg-accent/15 text-[#7d5126]"
+                      : "border-border bg-background/60 text-ink hover:border-secondary"
+                  }`}
+                >
+                  <span className="text-sm font-semibold">{option.label}</span>
+                  <span className="text-[11px] leading-tight text-secondary">
+                    {option.hint}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Pilihan durasi */}
@@ -205,7 +243,7 @@ export function ExportDialog({
                       selected ? "text-surface/80" : "text-secondary"
                     }`}
                   >
-                    ~{option.estimatedWavMb} MB
+                    ~{estimateExportSizeMb(option.seconds, format)} MB
                   </span>
                 </button>
               );
@@ -214,7 +252,8 @@ export function ExportDialog({
           {selectedSeconds >= 600 && (
             <p className="rounded-xl bg-accent/12 px-3 py-2 text-[11px] leading-relaxed text-[#7c5127]">
               Durasi 10 menit memerlukan memori browser lebih besar (~212 MB saat
-              render). Disarankan memakai perangkat desktop.
+              render) dan encoding MP3 memakan waktu lebih lama. Disarankan
+              memakai perangkat desktop.
             </p>
           )}
         </div>
@@ -305,7 +344,11 @@ export function ExportDialog({
             ) : (
               <>
                 <Download className="h-4 w-4" aria-hidden="true" />
-                <span>{stage === "done" ? "Unduh Ulang WAV" : "Mulai Ekspor WAV"}</span>
+                <span>
+                  {stage === "done"
+                    ? `Unduh Ulang ${formatOption.label}`
+                    : `Mulai Ekspor ${formatOption.label}`}
+                </span>
               </>
             )}
           </button>

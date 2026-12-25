@@ -2,7 +2,7 @@
 
 import { memo, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { Loader2, Repeat, VolumeX } from "lucide-react";
+import { Loader2, VolumeX } from "lucide-react";
 import { getSoundIcon } from "@/lib/icon-map";
 import { formatSeconds } from "@/lib/timeline";
 import type { SoundDTO, TimelineClip as TimelineClipModel } from "@/types/soundscape";
@@ -136,9 +136,6 @@ function TimelineClipComponent({
           <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         )}
         <span className="truncate text-[11px] font-semibold">{sound.name}</span>
-        {clip.loop && (
-          <Repeat className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
-        )}
         {clip.muted && (
           <VolumeX className="h-3 w-3 shrink-0 opacity-80" aria-hidden="true" />
         )}

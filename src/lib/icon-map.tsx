@@ -74,3 +74,5 @@ const ICON_MAP: Record<string, LucideIcon> = {
 export function getSoundIcon(name: string): LucideIcon {
   return ICON_MAP[name] ?? Music;
 }
+
+export const SOUND_ICON_NAMES = Object.keys(ICON_MAP);

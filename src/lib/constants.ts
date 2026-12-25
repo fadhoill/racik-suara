@@ -1,3 +1,5 @@
+import type { ExportFormat } from "@/types/soundscape";
+
 export const DEFAULT_MASTER_VOLUME = 80;
 export const DEFAULT_TIMELINE_DURATION_SEC = 60;
 export const MIN_CLIP_SEC = 0.25;
@@ -6,7 +8,6 @@ export const TIMELINE_SNAP_SEC = 0.5;
 export const TIMELINE_ZOOM_LEVELS = [8, 12, 16, 24, 32] as const;
 export const DEFAULT_TIMELINE_PX_PER_SEC = 16;
 export const TIMELINE_LANE_HEADER_WIDTH = 176;
-export const DEFAULT_CROSSFADE_SEC = 1.2;
 export const DEFAULT_SAMPLE_RATE = 44_100;
 export const EXPORT_FADE_IN_SEC = 0.5;
 export const EXPORT_FADE_OUT_SEC = 2.0;
@@ -19,8 +20,53 @@ export interface ExportDurationOption {
   estimatedWavMb: number;
 }
 
+export const MP3_BITRATE_KBPS = 192;
+
 // Stereo 16-bit PCM WAV at 44.1 kHz = 44100 * 2 * 2 = 176,400 bytes/sec
 const WAV_BYTES_PER_SEC = DEFAULT_SAMPLE_RATE * 2 * 2;
+// Stereo MP3 at 192 kbps = 192 * 1000 / 8 = 24,000 bytes/sec
+const MP3_BYTES_PER_SEC = (MP3_BITRATE_KBPS * 1000) / 8;
+
+export interface ExportFormatOption {
+  id: ExportFormat;
+  label: string;
+  extension: string;
+  mimeType: string;
+  hint: string;
+}
+
+export const EXPORT_FORMAT_OPTIONS: ExportFormatOption[] = [
+  {
+    id: "mp3",
+    label: "MP3",
+    extension: "mp3",
+    mimeType: "audio/mpeg",
+    hint: `Ringkas, ${MP3_BITRATE_KBPS} kbps stereo`,
+  },
+  {
+    id: "wav",
+    label: "WAV",
+    extension: "wav",
+    mimeType: "audio/wav",
+    hint: "Tanpa kompresi, 16-bit stereo",
+  },
+];
+
+export function getExportFormatOption(format: ExportFormat): ExportFormatOption {
+  return (
+    EXPORT_FORMAT_OPTIONS.find((opt) => opt.id === format) ??
+    EXPORT_FORMAT_OPTIONS[0]
+  );
+}
+
+/** Estimasi ukuran file (MB) untuk durasi dan format terpilih. */
+export function estimateExportSizeMb(
+  seconds: number,
+  format: ExportFormat,
+): number {
+  const bytesPerSec = format === "mp3" ? MP3_BYTES_PER_SEC : WAV_BYTES_PER_SEC;
+  return Math.round(((seconds * bytesPerSec) / (1024 * 1024)) * 10) / 10;
+}
 
 export const EXPORT_DURATION_OPTIONS: ExportDurationOption[] = [
   {

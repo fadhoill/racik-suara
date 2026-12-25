@@ -5,7 +5,6 @@ import { Headphones, Square } from "lucide-react";
 import { PreviewPlayer, type PreviewState } from "@/lib/audio/preview-player";
 import type { CatalogDTO, SoundDTO } from "@/types/soundscape";
 import { CategoryTabs } from "./category-tabs";
-import { PresetShelf } from "./preset-shelf";
 import { SoundCard } from "./sound-card";
 import { StudioHeader } from "./studio-header";
 
@@ -75,8 +74,6 @@ export function SoundscapeHome({ catalog }: SoundscapeHomeProps) {
         />
 
         <main className="space-y-12">
-          <PresetShelf presets={catalog.presets} />
-
           <section aria-labelledby="library-heading" className="space-y-5">
             <div className="space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">

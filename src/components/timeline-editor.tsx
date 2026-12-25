@@ -118,7 +118,7 @@ export function TimelineEditor({
   };
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-border bg-surface/85">
+    <div className="isolate overflow-hidden rounded-2xl border border-border bg-surface/85">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
         <div className="flex items-center gap-2 text-[11px] text-secondary">
@@ -336,7 +336,7 @@ export function TimelineEditor({
                 left: TIMELINE_LANE_HEADER_WIDTH + playheadSec * pxPerSec,
               }}
             >
-              <span className="absolute top-0 -left-[3px] h-2 w-2 rotate-45 rounded-[2px] bg-accent" />
+              <span className="absolute top-0 -left-0.75 h-2 w-2 rotate-45 rounded-xs bg-accent" />
             </div>
           </div>
         </div>

@@ -6,7 +6,7 @@ import { getCatalog } from "@/lib/catalog";
 export const metadata: Metadata = {
   title: "Multi-Track Mixer — Racik Bunyi",
   description:
-    "Editor multi-track ambient mixer untuk memadukan lapisan suara latar dan mengekspor hasilnya sebagai file WAV.",
+    "Editor multi-track ambient mixer untuk memadukan lapisan suara latar dan mengekspor hasilnya sebagai file MP3 atau WAV.",
 };
 
 async function MixerLoader() {

@@ -20,6 +20,34 @@ You can start editing the page by modifying `src/app/page.tsx`. The page auto-up
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Dashboard Admin (Better Auth)
+
+Fitur publik (beranda, mixer, API katalog/audio) tetap dapat diakses tanpa akun.
+Hanya dashboard admin di `/admin` yang membutuhkan login.
+
+Env yang dibutuhkan:
+
+```bash
+BETTER_AUTH_SECRET="..."
+BETTER_AUTH_URL="http://localhost:3000"
+ADMIN_USERNAME="admin"
+ADMIN_PASSWORD="password-admin-minimal-8-karakter"
+```
+
+Langkah setup:
+
+```bash
+npm run db:push        # sinkronkan schema (termasuk tabel auth Better Auth)
+npm run db:seed-admin  # buat/perbarui akun admin dari ADMIN_USERNAME & ADMIN_PASSWORD
+```
+
+Login di `http://localhost:3000/admin/login` (username + password). Dari dashboard:
+
+- **Audio** (`/admin/sounds`): tambah suara baru (upload audio via Vercel Blob client upload), edit metadata, ganti file, aktif/nonaktifkan, hapus.
+- **Preset** (`/admin/presets`): buat/edit preset suasana beserta daftar suara dan volumenya, aktif/nonaktifkan, hapus.
+
+Setiap perubahan memanggil `updateTag("catalog")` sehingga katalog publik dan `/api/audio/[slug]` langsung memakai data terbaru.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

@@ -26,12 +26,15 @@ import {
   createClipFromSound,
   duplicateClip,
   moveClip,
+  roundSec,
+  snapToGrid,
   splitClip,
   trimClipEnd,
   trimClipStart,
 } from "@/lib/timeline";
 import type {
   CatalogDTO,
+  ExportFormat,
   PresetDTO,
   SoundDTO,
   SoundLoadInfo,
@@ -48,55 +51,79 @@ interface MixerEditorProps {
   catalog: CatalogDTO;
 }
 
-function buildPresetClips(
+/**
+ * Resolves the natural (original) duration of a sound by decoding the asset,
+ * falling back to the default clip length when the audio cannot be loaded.
+ */
+async function resolveContentDurationSec(
+  sound: SoundDTO,
+  getEngine: () => AudioEngine | null,
+): Promise<number> {
+  const engine = getEngine();
+  const cached = engine?.getCachedAsset(sound.id);
+  if (cached) return cached.trim.durationSec;
+  if (!engine) return DEFAULT_CLIP_DURATION_SEC;
+  try {
+    const asset = await engine.loadAsset(sound);
+    return asset.trim.durationSec;
+  } catch {
+    return DEFAULT_CLIP_DURATION_SEC;
+  }
+}
+
+async function buildPresetClips(
   catalog: CatalogDTO,
   preset: PresetDTO,
-  timelineDurationSec: number,
-): TimelineClip[] {
+  getEngine: () => AudioEngine | null,
+): Promise<{ clips: TimelineClip[]; requiredDurationSec: number }> {
   const soundById = new Map(catalog.sounds.map((s) => [s.id, s]));
-  const clips: TimelineClip[] = [];
+  const entries: Array<{ sound: SoundDTO; volume: number }> = [];
   for (const entry of preset.sounds) {
     const sound = soundById.get(entry.soundId);
-    if (!sound) continue;
-    clips.push({
+    if (sound) entries.push({ sound, volume: entry.volume });
+  }
+
+  const durations = await Promise.all(
+    entries.map((entry) => resolveContentDurationSec(entry.sound, getEngine)),
+  );
+
+  let requiredDurationSec = 0;
+  const clips: TimelineClip[] = entries.map((entry, index) => {
+    const durationSec = Math.max(MIN_CLIP_SEC, roundSec(durations[index]));
+    requiredDurationSec = Math.max(requiredDurationSec, durationSec);
+    return {
       id: createClipId(),
-      soundId: sound.id,
+      soundId: entry.sound.id,
       startSec: 0,
-      durationSec: timelineDurationSec,
+      durationSec,
       offsetSec: 0,
       volume: entry.volume,
       muted: false,
-      loop: true,
-    });
-  }
-  return clips;
+    };
+  });
+
+  return { clips, requiredDurationSec };
 }
 
-function buildInitialState(
+function findInitialPreset(
   catalog: CatalogDTO,
   presetSlug: string | null,
-): { clips: TimelineClip[]; activePresetSlug: string | null } {
-  const preset = presetSlug
-    ? (catalog.presets.find((p) => p.slug === presetSlug) ?? null)
-    : null;
-  if (!preset) return { clips: [], activePresetSlug: null };
-  return {
-    clips: buildPresetClips(catalog, preset, DEFAULT_TIMELINE_DURATION_SEC),
-    activePresetSlug: preset.slug,
-  };
+): PresetDTO | null {
+  if (!presetSlug) return null;
+  return catalog.presets.find((p) => p.slug === presetSlug) ?? null;
 }
 
 export function MixerEditor({ catalog }: MixerEditorProps) {
   const searchParams = useSearchParams();
   const initialPresetParam = searchParams.get("preset");
 
-  const [initial] = useState(() =>
-    buildInitialState(catalog, initialPresetParam),
+  const [initialPreset] = useState(() =>
+    findInitialPreset(catalog, initialPresetParam),
   );
-  const [clips, setClips] = useState<TimelineClip[]>(initial.clips);
+  const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const [activePresetSlug, setActivePresetSlug] = useState<string | null>(
-    initial.activePresetSlug,
+    initialPreset?.slug ?? null,
   );
   const [timelineDurationSec, setTimelineDurationSec] = useState<number>(
     DEFAULT_TIMELINE_DURATION_SEC,
@@ -109,12 +136,16 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [pickerOpen, setPickerOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("mp3");
   const [soundStatus, setSoundStatus] = useState<
     Record<string, SoundLoadInfo>
   >({});
 
   const engineRef = useRef<AudioEngine | null>(null);
   const didAutoApplyRef = useRef(false);
+  const clipsRef = useRef<TimelineClip[]>([]);
+  const timelineDurationRef = useRef<number>(DEFAULT_TIMELINE_DURATION_SEC);
+  const presetLoadGenRef = useRef(0);
 
   const soundById = useMemo(
     () => new Map(catalog.sounds.map((s) => [s.id, s])),
@@ -136,33 +167,67 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     [],
   );
 
+  const applyClips = useCallback(
+    (next: TimelineClip[]) => {
+      clipsRef.current = next;
+      setClips(next);
+      engineRef.current?.syncClips(next, soundById);
+    },
+    [soundById],
+  );
+
+  const applyTimelineDuration = useCallback((nextDuration: number) => {
+    if (nextDuration === timelineDurationRef.current) return;
+    timelineDurationRef.current = nextDuration;
+    setTimelineDurationSec(nextDuration);
+  }, []);
+
+  // Keep the ref aligned with any direct clip state updates (volume, mute, ...)
+  useEffect(() => {
+    clipsRef.current = clips;
+  }, [clips]);
+
   useEffect(() => {
     const engine = new AudioEngine(handleStatusChange);
     engine.setMasterVolume(DEFAULT_MASTER_VOLUME);
     engineRef.current = engine;
 
     // Seed engine with initial preset mix if user arrived via /mixer?preset=...
-    if (!didAutoApplyRef.current && initial.clips.length > 0) {
+    if (!didAutoApplyRef.current && initialPreset) {
       didAutoApplyRef.current = true;
-      engine.syncClips(initial.clips, soundById);
-      void engine.playFrom(0).then((started) => {
-        if (started) setIsPlaying(true);
-      });
+      const generation = ++presetLoadGenRef.current;
+      void buildPresetClips(catalog, initialPreset, () => engineRef.current).then(
+        ({ clips: presetClips, requiredDurationSec }) => {
+          if (
+            generation !== presetLoadGenRef.current ||
+            engineRef.current !== engine
+          ) {
+            return;
+          }
+          applyTimelineDuration(
+            Math.max(DEFAULT_TIMELINE_DURATION_SEC, roundSec(requiredDurationSec)),
+          );
+          applyClips(presetClips);
+          engine.seek(0);
+          void engine.playFrom(0).then((started) => {
+            if (started) setIsPlaying(true);
+          });
+        },
+      );
     }
 
     return () => {
+      presetLoadGenRef.current++;
       engine.dispose();
       engineRef.current = null;
     };
-  }, [handleStatusChange, initial.clips, soundById]);
-
-  const applyClips = useCallback(
-    (next: TimelineClip[]) => {
-      setClips(next);
-      engineRef.current?.syncClips(next, soundById);
-    },
-    [soundById],
-  );
+  }, [
+    applyClips,
+    applyTimelineDuration,
+    catalog,
+    handleStatusChange,
+    initialPreset,
+  ]);
 
   const ensurePlaying = useCallback(
     (fromSec?: number) => {
@@ -188,24 +253,38 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
   }, []);
 
   const handleAddSound = useCallback(
-    (sound: SoundDTO) => {
+    async (sound: SoundDTO) => {
+      const naturalDurationSec = await resolveContentDurationSec(
+        sound,
+        () => engineRef.current,
+      );
+      const durationSec = Math.max(MIN_CLIP_SEC, roundSec(naturalDurationSec));
+
       let startSec = playheadSec;
-      if (startSec >= timelineDurationSec - MIN_CLIP_SEC) startSec = 0;
-      const remaining = Math.max(MIN_CLIP_SEC, timelineDurationSec - startSec);
+      if (startSec >= timelineDurationRef.current - MIN_CLIP_SEC) startSec = 0;
+      const safeStart = snapToGrid(startSec);
+      // Small padding so the timeline clamp never shaves the natural duration
+      const neededEnd = roundSec(safeStart + durationSec + 0.001);
+      const nextTimelineDuration = Math.max(
+        timelineDurationRef.current,
+        DEFAULT_TIMELINE_DURATION_SEC,
+        neededEnd,
+      );
+      applyTimelineDuration(nextTimelineDuration);
+
       const clip = createClipFromSound({
         sound,
-        startSec,
-        durationSec: Math.min(DEFAULT_CLIP_DURATION_SEC, remaining),
-        timelineDurationSec,
-        loop: true,
+        startSec: safeStart,
+        durationSec,
+        timelineDurationSec: nextTimelineDuration,
         volume: sound.defaultVolume || 50,
       });
       setActivePresetSlug(null);
-      applyClips([...clips, clip]);
+      applyClips([...clipsRef.current, clip]);
       setSelectedClipIds([clip.id]);
       ensurePlaying(clip.startSec);
     },
-    [clips, playheadSec, timelineDurationSec, applyClips, ensurePlaying],
+    [playheadSec, applyClips, applyTimelineDuration, ensurePlaying],
   );
 
   const handleDeleteClips = useCallback(
@@ -235,7 +314,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
           next.push(target);
           continue;
         }
-        const parts = splitClip(target, atSec, getContentDurationSec(target.soundId));
+        const parts = splitClip(target, atSec);
         if (!parts) {
           next.push(target);
           continue;
@@ -250,7 +329,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
       applyClips(next);
       setSelectedClipIds(newSelected);
     },
-    [clips, applyClips, getContentDurationSec],
+    [clips, applyClips],
   );
 
   const handleSplitClip = useCallback(
@@ -277,7 +356,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
       const contentDur = getContentDurationSec(target.soundId);
       const updated =
         edge === "start"
-          ? trimClipStart(target, sec, timelineDurationSec, contentDur)
+          ? trimClipStart(target, sec, timelineDurationSec)
           : trimClipEnd(target, sec, timelineDurationSec, contentDur);
       if (updated === target) return;
       setActivePresetSlug(null);
@@ -356,23 +435,28 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
     [clips, soundById, isPlaying, ensurePlaying],
   );
 
-  const handleToggleLoop = useCallback(
-    (clipId: string) => {
-      setActivePresetSlug(null);
-      applyClips(
-        clips.map((c) => (c.id === clipId ? { ...c, loop: !c.loop } : c)),
-      );
-    },
-    [clips, applyClips],
-  );
-
   const handleSelectPreset = useCallback(
-    (preset: PresetDTO) => {
+    async (preset: PresetDTO) => {
       setActivePresetSlug(preset.slug);
-      const nextClips = buildPresetClips(catalog, preset, timelineDurationSec);
-      applyClips(nextClips);
       setSelectedClipIds([]);
       setPlayheadSec(0);
+
+      const generation = ++presetLoadGenRef.current;
+      const { clips: presetClips, requiredDurationSec } = await buildPresetClips(
+        catalog,
+        preset,
+        () => engineRef.current,
+      );
+      if (generation !== presetLoadGenRef.current) return;
+
+      applyTimelineDuration(
+        Math.max(
+          timelineDurationRef.current,
+          DEFAULT_TIMELINE_DURATION_SEC,
+          roundSec(requiredDurationSec),
+        ),
+      );
+      applyClips(presetClips);
 
       const engine = engineRef.current;
       if (engine) {
@@ -382,20 +466,23 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
         });
       }
     },
-    [catalog, timelineDurationSec, applyClips],
+    [catalog, applyClips, applyTimelineDuration],
   );
 
   const handleResetAll = useCallback(() => {
+    presetLoadGenRef.current++;
     setActivePresetSlug(null);
     setIsPlaying(false);
     setSelectedClipIds([]);
     setPlayheadSec(0);
+    clipsRef.current = [];
     setClips([]);
     engineRef.current?.resetAll();
   }, []);
 
   const handleTimelineDurationChange = useCallback(
     (nextDuration: number) => {
+      timelineDurationRef.current = nextDuration;
       setTimelineDurationSec(nextDuration);
       const clampedPlayhead = Math.min(playheadSec, nextDuration);
       setPlayheadSec(clampedPlayhead);
@@ -607,7 +694,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
   return (
     <div className="flex min-h-screen flex-col">
       {/* Top Studio Bar */}
-      <header className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <Link
@@ -655,9 +742,27 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
             </button>
           </div>
         </div>
+
+        {/* Transport bar — ikut sticky bersama header */}
+        <div className="border-t border-border/70">
+          <MasterPlayerBar
+            isPlaying={isPlaying}
+            masterVolume={masterVolume}
+            activeCount={activeClipCount}
+            activePresetName={activePreset?.name ?? null}
+            playheadSec={playheadSec}
+            timelineDurationSec={timelineDurationSec}
+            onTogglePlayAll={handleTogglePlayAll}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            onOpenExport={(format) => {
+              setExportFormat(format);
+              setExportOpen(true);
+            }}
+          />
+        </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 pt-6 pb-36 sm:px-6 sm:pb-32">
+      <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 pt-6 pb-12 sm:px-6 sm:pb-16">
         {/* Compact quick preset switcher */}
         <section aria-label="Ganti preset cepat" className="space-y-2">
           <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
@@ -798,26 +903,12 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
             playheadSec={playheadSec}
             onVolumeChange={handleClipVolumeChange}
             onToggleMute={handleToggleMute}
-            onToggleLoop={handleToggleLoop}
             onSplitAtPlayhead={handleSplitClip}
             onDuplicate={handleDuplicateClip}
             onDelete={handleDeleteClip}
           />
         </section>
       </main>
-
-
-      <MasterPlayerBar
-        isPlaying={isPlaying}
-        masterVolume={masterVolume}
-        activeCount={activeClipCount}
-        activePresetName={activePreset?.name ?? null}
-        playheadSec={playheadSec}
-        timelineDurationSec={timelineDurationSec}
-        onTogglePlayAll={handleTogglePlayAll}
-        onMasterVolumeChange={handleMasterVolumeChange}
-        onOpenExport={() => setExportOpen(true)}
-      />
 
       <SoundPickerDrawer
         open={pickerOpen}
@@ -835,6 +926,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
         activeClips={exportClips}
         masterVolume={masterVolume}
         timelineDurationSec={timelineDurationSec}
+        initialFormat={exportFormat}
         getAudioEngine={getAudioEngine}
         onClose={() => setExportOpen(false)}
       />

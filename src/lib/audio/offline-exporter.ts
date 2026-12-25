@@ -1,14 +1,20 @@
 "use client";
 
 import {
-  DEFAULT_CROSSFADE_SEC,
   DEFAULT_SAMPLE_RATE,
   EXPORT_FADE_IN_SEC,
   EXPORT_FADE_OUT_SEC,
   LIMITER_SETTINGS,
+  MP3_BITRATE_KBPS,
+  getExportFormatOption,
 } from "@/lib/constants";
 import { clamp } from "@/lib/timeline";
-import type { ExportStage, SoundDTO, TimelineClip } from "@/types/soundscape";
+import type {
+  ExportFormat,
+  ExportStage,
+  SoundDTO,
+  TimelineClip,
+} from "@/types/soundscape";
 import type { AudioEngine, CachedAudioAsset } from "./audio-engine";
 import { findTrimBounds } from "./trim-silence";
 
@@ -20,31 +26,25 @@ export interface ExportMixOptions {
   clips: ExportClipInput[];
   masterVolume: number; // 0..100
   durationSec: number;
+  format: ExportFormat;
   filename: string;
   audioEngine?: AudioEngine | null;
   signal?: AbortSignal;
   onProgress?: (stage: ExportStage, progress: number, detail: string) => void;
 }
 
-const EQUAL_POWER_STEPS = 64;
-const FADE_IN_CURVE = new Float32Array(EQUAL_POWER_STEPS);
-const FADE_OUT_CURVE = new Float32Array(EQUAL_POWER_STEPS);
-for (let i = 0; i < EQUAL_POWER_STEPS; i++) {
-  const t = i / (EQUAL_POWER_STEPS - 1);
-  FADE_IN_CURVE[i] = Math.sin(t * Math.PI * 0.5);
-  FADE_OUT_CURVE[i] = Math.cos(t * Math.PI * 0.5);
-}
-
 const MIN_SEGMENT_SEC = 0.05;
 
 /**
  * Renders the timeline clips offline in the browser using OfflineAudioContext,
- * encodes it to a 16-bit stereo WAV file inside a Web Worker, and returns the Blob.
+ * encodes the result to MP3 (lamejs) or 16-bit stereo WAV inside a Web Worker,
+ * and returns the Blob.
  */
-export async function renderMixToWav({
+export async function renderMixToAudio({
   clips,
   masterVolume,
   durationSec,
+  format,
   audioEngine,
   signal,
   onProgress,
@@ -132,23 +132,39 @@ export async function renderMixToWav({
     clipGain.gain.value = Math.max(0, Math.min(1, clip.volume / 100));
     clipGain.connect(masterGain);
 
-    if (clip.loop) {
-      scheduleOfflineLoopedClip(offlineCtx, clipGain, asset, clip, durationSec);
-    } else {
-      scheduleOfflineOnceClip(offlineCtx, clipGain, asset, clip, durationSec);
-    }
+    scheduleOfflineOnceClip(offlineCtx, clipGain, asset, clip, durationSec);
   }
 
   const renderedBuffer = await offlineCtx.startRendering();
   checkAbort(signal);
 
-  onProgress?.("encoding", 78, "Mengemas file audio (.wav)...");
+  const formatOption = getExportFormatOption(format);
+  const ENCODE_START_PCT = 78;
+  const ENCODE_END_PCT = 96;
 
-  const wavBuffer = await encodeInWorker(renderedBuffer, signal);
+  onProgress?.(
+    "encoding",
+    ENCODE_START_PCT,
+    `Mengemas file audio (.${formatOption.extension})...`,
+  );
+
+  const encodedBuffer = await encodeInWorker(renderedBuffer, format, {
+    signal,
+    onEncodeProgress: (ratio) => {
+      const pct =
+        ENCODE_START_PCT +
+        Math.round(ratio * (ENCODE_END_PCT - ENCODE_START_PCT));
+      onProgress?.(
+        "encoding",
+        pct,
+        `Mengemas file audio (.${formatOption.extension})... ${Math.round(ratio * 100)}%`,
+      );
+    },
+  });
   checkAbort(signal);
 
-  onProgress?.("done", 100, "File WAV siap diunduh!");
-  return new Blob([wavBuffer], { type: "audio/wav" });
+  onProgress?.("done", 100, `File ${formatOption.label} siap diunduh!`);
+  return new Blob([encodedBuffer], { type: formatOption.mimeType });
 }
 
 function getClipRegion(clip: ExportClipInput, totalDurationSec: number) {
@@ -195,109 +211,20 @@ function scheduleOfflineOnceClip(
   source.start(clipStart, contentStart, playLen);
 }
 
-function scheduleOfflineLoopedClip(
-  ctx: OfflineAudioContext,
-  destination: GainNode,
-  asset: CachedAudioAsset,
-  clip: ExportClipInput,
-  totalDurationSec: number,
-) {
-  const { clipStart, clipEnd } = getClipRegion(clip, totalDurationSec);
-  if (clipEnd <= clipStart) return;
+type WorkerResponse =
+  | { type: "progress"; progress: number }
+  | { type: "done"; ok: true; buffer: ArrayBuffer }
+  | { type: "done"; ok: false; error: string };
 
-  if (clip.sound.loopMode === "interval") {
-    scheduleOfflineIntervalClip(ctx, destination, asset, clip, clipStart, clipEnd);
-    return;
-  }
-
-  const { buffer, trim } = asset;
-  const contentOffset = clamp(
-    clip.offsetSec,
-    0,
-    Math.max(0, trim.durationSec - MIN_SEGMENT_SEC),
-  );
-  const contentStart = trim.offsetSec + contentOffset;
-  const contentDur = Math.max(
-    MIN_SEGMENT_SEC,
-    trim.offsetSec + trim.durationSec - contentStart,
-  );
-  const crossfadeSec = Math.min(
-    DEFAULT_CROSSFADE_SEC,
-    Math.max(0.08, contentDur * 0.25),
-  );
-  const hopSec = Math.max(0.2, contentDur - crossfadeSec);
-
-  let cursor = clipStart;
-  let isFirst = true;
-
-  while (cursor < clipEnd - 0.01) {
-    const available = clipEnd - cursor;
-    const isFullPass = available >= contentDur - 0.001;
-    const playLen = Math.min(contentDur, available);
-
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-
-    const segGain = ctx.createGain();
-    const fadeInLen = isFirst ? 0 : Math.min(crossfadeSec, playLen * 0.5);
-    const fadeOutLen = Math.min(
-      crossfadeSec,
-      Math.max(0, playLen - fadeInLen - 0.01),
-    );
-
-    if (fadeInLen > 0.005) {
-      segGain.gain.setValueAtTime(0, cursor);
-      segGain.gain.setValueCurveAtTime(FADE_IN_CURVE, cursor, fadeInLen);
-    } else {
-      segGain.gain.setValueAtTime(1, cursor);
-    }
-    if (fadeOutLen > 0.005) {
-      segGain.gain.setValueCurveAtTime(
-        FADE_OUT_CURVE,
-        cursor + playLen - fadeOutLen,
-        fadeOutLen,
-      );
-    }
-
-    source.connect(segGain);
-    segGain.connect(destination);
-    source.start(cursor, contentStart, playLen);
-
-    cursor += isFullPass ? hopSec : playLen;
-    isFirst = false;
-  }
+interface EncodeInWorkerOptions {
+  signal?: AbortSignal;
+  onEncodeProgress?: (ratio: number) => void;
 }
-
-function scheduleOfflineIntervalClip(
-  ctx: OfflineAudioContext,
-  destination: GainNode,
-  asset: CachedAudioAsset,
-  clip: ExportClipInput,
-  clipStart: number,
-  clipEnd: number,
-) {
-  const { buffer, trim } = asset;
-  const minGap = Math.max(1, clip.sound.minGapSec || 10);
-  const maxGap = Math.max(minGap, clip.sound.maxGapSec || minGap + 10);
-
-  let cursor = clipStart;
-  while (cursor < clipEnd - MIN_SEGMENT_SEC) {
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(destination);
-
-    const playLen = Math.min(trim.durationSec, clipEnd - cursor);
-    source.start(cursor, trim.offsetSec, playLen);
-
-    const gap = minGap + Math.random() * (maxGap - minGap);
-    cursor += playLen + gap;
-  }
-}
-
 
 function encodeInWorker(
   rendered: AudioBuffer,
-  signal?: AbortSignal,
+  format: ExportFormat,
+  { signal, onEncodeProgress }: EncodeInWorkerOptions = {},
 ): Promise<ArrayBuffer> {
   return new Promise<ArrayBuffer>((resolve, reject) => {
     const worker = new Worker(
@@ -321,16 +248,17 @@ function encodeInWorker(
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    worker.onmessage = (
-      event: MessageEvent<
-        { ok: true; wavBuffer: ArrayBuffer } | { ok: false; error: string }
-      >,
-    ) => {
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      const data = event.data;
+      if (data.type === "progress") {
+        onEncodeProgress?.(data.progress);
+        return;
+      }
       cleanup();
-      if (event.data.ok) {
-        resolve(event.data.wavBuffer);
+      if (data.ok) {
+        resolve(data.buffer);
       } else {
-        reject(new Error(event.data.error));
+        reject(new Error(data.error));
       }
     };
 
@@ -348,9 +276,11 @@ function encodeInWorker(
 
     worker.postMessage(
       {
-        type: "encode-wav",
+        type: "encode",
+        format,
         channels: [leftCopy, rightCopy],
         sampleRate: rendered.sampleRate,
+        bitrateKbps: MP3_BITRATE_KBPS,
       },
       [leftCopy, rightCopy],
     );

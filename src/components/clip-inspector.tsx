@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { Copy, Repeat, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
+import { Copy, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
 import { getSoundIcon } from "@/lib/icon-map";
 import { formatSeconds, formatTimecode } from "@/lib/timeline";
 import type { SoundDTO, TimelineClip } from "@/types/soundscape";
@@ -13,7 +13,6 @@ interface ClipInspectorProps {
   playheadSec: number;
   onVolumeChange: (clipId: string, volume: number) => void;
   onToggleMute: (clipId: string) => void;
-  onToggleLoop: (clipId: string) => void;
   onSplitAtPlayhead: (clipId: string, atSec: number) => void;
   onDuplicate: (clipId: string) => void;
   onDelete: (clipId: string) => void;
@@ -26,7 +25,6 @@ export function ClipInspector({
   playheadSec,
   onVolumeChange,
   onToggleMute,
-  onToggleLoop,
   onSplitAtPlayhead,
   onDuplicate,
   onDelete,
@@ -34,8 +32,9 @@ export function ClipInspector({
   if (!clip || !sound) {
     return (
       <div className="rounded-2xl border border-dashed border-border bg-surface/60 px-4 py-3.5 text-xs leading-relaxed text-secondary">
-        Klik salah satu clip di timeline untuk mengatur volume, mute, loop, atau
-        memotongnya di posisi playhead.
+        Klik salah satu clip di timeline untuk mengatur volume, mute, atau
+        memotongnya di posisi playhead. Untuk mengulang suara, duplikat clip atau
+        tambahkan lagi dari panel suara.
       </div>
     );
   }
@@ -60,7 +59,7 @@ export function ClipInspector({
       }`}
     >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
-        <div className="flex min-w-0 items-center gap-3 sm:w-[240px] sm:shrink-0">
+        <div className="flex min-w-0 items-center gap-3 sm:w-60 sm:shrink-0">
           <div
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
               isAudible
@@ -143,24 +142,6 @@ export function ClipInspector({
             <span className="rounded-full border border-border bg-background/70 px-2.5 py-1 font-medium tabular-nums text-secondary">
               offset {formatSeconds(clip.offsetSec)}
             </span>
-            <button
-              type="button"
-              onClick={() => onToggleLoop(clip.id)}
-              aria-pressed={clip.loop}
-              title={
-                clip.loop
-                  ? "Clip diulang sampai durasi habis"
-                  : "Clip diputar sekali"
-              }
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 font-medium transition-colors ${
-                clip.loop
-                  ? "border-primary/35 bg-primary/10 text-primary"
-                  : "border-border bg-background/70 text-secondary hover:border-secondary/60"
-              }`}
-            >
-              <Repeat className="h-3 w-3" aria-hidden="true" />
-              {clip.loop ? "Loop" : "Sekali"}
-            </button>
           </div>
         </div>
 

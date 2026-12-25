@@ -58,13 +58,14 @@ export interface TimelineClip {
   offsetSec: number; // offset ke dalam konten audio (hasil cut/trim)
   volume: number; // 0..100
   muted: boolean;
-  loop: boolean; // true = ulangi konten sampai durationSec habis
 }
 
 export interface SoundLoadInfo {
   status: TrackLoadStatus;
   errorMessage?: string;
 }
+
+export type ExportFormat = "mp3" | "wav";
 
 export type ExportStage =
   | "idle"

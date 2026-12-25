@@ -1,11 +1,7 @@
 "use client";
 
-import {
-  DEFAULT_CROSSFADE_SEC,
-  GAIN_SMOOTH_TIME_CONSTANT,
-  LIMITER_SETTINGS,
-} from "@/lib/constants";
-import { clamp, normalizeClipOffset } from "@/lib/timeline";
+import { GAIN_SMOOTH_TIME_CONSTANT, LIMITER_SETTINGS } from "@/lib/constants";
+import { clamp } from "@/lib/timeline";
 import type {
   SoundDTO,
   TimelineClip,
@@ -41,15 +37,6 @@ type StatusListener = (
   status: TrackLoadStatus,
   errorMessage?: string,
 ) => void;
-
-const EQUAL_POWER_STEPS = 64;
-const FADE_IN_CURVE = new Float32Array(EQUAL_POWER_STEPS);
-const FADE_OUT_CURVE = new Float32Array(EQUAL_POWER_STEPS);
-for (let i = 0; i < EQUAL_POWER_STEPS; i++) {
-  const t = i / (EQUAL_POWER_STEPS - 1);
-  FADE_IN_CURVE[i] = Math.sin(t * Math.PI * 0.5);
-  FADE_OUT_CURVE[i] = Math.cos(t * Math.PI * 0.5);
-}
 
 const PLAY_LEAD_SEC = 0.06;
 const MIN_SEGMENT_SEC = 0.05;
@@ -408,17 +395,7 @@ export class AudioEngine {
 
     node.running = true;
 
-    if (!spec.loop) {
-      this.scheduleOnce(node, asset, gen, startCtx, skipSec, remainingSec);
-      return;
-    }
-
-    if (spec.sound.loopMode === "interval") {
-      this.scheduleIntervalClip(node, asset, gen, startCtx, remainingSec);
-      return;
-    }
-
-    this.scheduleContinuousLoop(node, asset, gen, startCtx, skipSec, remainingSec);
+    this.scheduleOnce(node, asset, gen, startCtx, skipSec, remainingSec);
   }
 
   private registerSource(
@@ -484,161 +461,6 @@ export class AudioEngine {
     if (node.generation !== generation) {
       this.stopClipSources(node);
     }
-  }
-
-  private scheduleContinuousLoop(
-    node: ClipNodeState,
-    asset: CachedAudioAsset,
-    generation: number,
-    startCtx: number,
-    skipSec: number,
-    remainingSec: number,
-  ) {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const spec = node.spec;
-    const { buffer, trim } = asset;
-
-    const contentOffset = clamp(
-      spec.offsetSec,
-      0,
-      Math.max(0, trim.durationSec - MIN_SEGMENT_SEC),
-    );
-    const contentStart = trim.offsetSec + contentOffset;
-    const contentDur = Math.max(
-      MIN_SEGMENT_SEC,
-      trim.offsetSec + trim.durationSec - contentStart,
-    );
-    const crossfadeSec = Math.min(
-      DEFAULT_CROSSFADE_SEC,
-      Math.max(0.08, contentDur * 0.25),
-    );
-
-    let nextStartCtx = startCtx;
-    let contentPos =
-      skipSec > 0 ? normalizeClipOffset(skipSec, true, contentDur) : 0;
-    let remaining = remainingSec;
-    let isFirst = true;
-
-    const scheduleSegment = () => {
-      if (!this.ctx || !this.isPlaying || node.generation !== generation) return;
-      if (remaining <= 0.02) return;
-
-      const now = this.ctx.currentTime;
-      const startAt = Math.max(now + 0.02, nextStartCtx);
-      const available = Math.max(0.01, contentDur - contentPos);
-      const playLen = Math.min(available, remaining);
-      if (playLen <= 0.02) return;
-
-      const source = this.ctx.createBufferSource();
-      source.buffer = buffer;
-      const segGain = this.ctx.createGain();
-
-      const needFadeIn = !isFirst || contentPos > 0;
-      const fadeInLen = needFadeIn ? Math.min(crossfadeSec, playLen * 0.5) : 0;
-      const fadeOutLen = Math.min(
-        crossfadeSec,
-        Math.max(0, playLen - fadeInLen - 0.01),
-      );
-
-      if (fadeInLen > 0.005) {
-        segGain.gain.setValueAtTime(0, startAt);
-        segGain.gain.setValueCurveAtTime(FADE_IN_CURVE, startAt, fadeInLen);
-      } else {
-        segGain.gain.setValueAtTime(1, startAt);
-      }
-      if (fadeOutLen > 0.005) {
-        segGain.gain.setValueCurveAtTime(
-          FADE_OUT_CURVE,
-          startAt + playLen - fadeOutLen,
-          fadeOutLen,
-        );
-      }
-
-      source.connect(segGain);
-      segGain.connect(node.gainNode);
-      this.registerSource(node, source, segGain);
-
-      source.start(startAt, contentStart + contentPos, playLen);
-      source.stop(startAt + playLen + 0.05);
-
-      remaining -= playLen;
-      contentPos = 0;
-      isFirst = false;
-
-      if (remaining <= 0.02) return;
-
-      // Overlap the next pass with the fade-out tail for a seamless crossfade.
-      nextStartCtx = startAt + playLen - Math.min(crossfadeSec, playLen);
-      const delayMs = Math.max(
-        50,
-        (nextStartCtx - this.ctx.currentTime - 0.5) * 1000,
-      );
-      const timer = setTimeout(() => {
-        node.timers.delete(timer);
-        scheduleSegment();
-      }, delayMs);
-      node.timers.add(timer);
-    };
-
-    scheduleSegment();
-  }
-
-
-  private scheduleIntervalClip(
-    node: ClipNodeState,
-    asset: CachedAudioAsset,
-    generation: number,
-    startCtx: number,
-    remainingSec: number,
-  ) {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const spec = node.spec;
-    const { buffer, trim } = asset;
-
-    const minGap = Math.max(1, spec.sound.minGapSec || 10);
-    const maxGap = Math.max(minGap, spec.sound.maxGapSec || minGap + 10);
-    const deadlineCtx = startCtx + remainingSec;
-
-    let cursorCtx = startCtx;
-
-    const spawnNext = () => {
-      if (!this.ctx || !this.isPlaying || node.generation !== generation) return;
-      if (cursorCtx >= deadlineCtx - MIN_SEGMENT_SEC) return;
-
-      const startAt = Math.max(this.ctx.currentTime + 0.02, cursorCtx);
-      const playLen = Math.min(trim.durationSec, deadlineCtx - startAt);
-      if (playLen <= MIN_SEGMENT_SEC) return;
-
-      const source = this.ctx.createBufferSource();
-      source.buffer = buffer;
-      const segGain = this.ctx.createGain();
-      segGain.gain.setValueAtTime(1, startAt);
-
-      source.connect(segGain);
-      segGain.connect(node.gainNode);
-      this.registerSource(node, source, segGain);
-
-      source.start(startAt, trim.offsetSec, playLen);
-      source.stop(startAt + playLen + 0.05);
-
-      const gap = minGap + Math.random() * (maxGap - minGap);
-      cursorCtx = startAt + playLen + gap;
-      if (cursorCtx >= deadlineCtx - MIN_SEGMENT_SEC) return;
-
-      const delayMs = Math.max(
-        250,
-        (cursorCtx - this.ctx.currentTime - 0.05) * 1000,
-      );
-      const timer = setTimeout(() => {
-        node.timers.delete(timer);
-        spawnNext();
-      }, delayMs);
-      node.timers.add(timer);
-    };
-
-    spawnNext();
   }
 
   private stopClipSources(node: ClipNodeState) {

@@ -26,28 +26,11 @@ export function clipEndSec(clip: TimelineClip): number {
   return clip.startSec + clip.durationSec;
 }
 
-/**
- * Normalizes an offset inside looped content: wraps modulo content length so the
- * clip always points at a valid position in the source audio.
- */
-export function normalizeClipOffset(
-  offsetSec: number,
-  loop: boolean,
-  contentDurationSec?: number,
-): number {
-  const safe = Math.max(0, offsetSec);
-  if (!loop || !contentDurationSec || contentDurationSec <= 0) {
-    return roundSec(safe);
-  }
-  return roundSec(safe % contentDurationSec);
-}
-
 export interface CreateClipOptions {
   sound: SoundDTO;
   startSec: number;
   durationSec: number;
   timelineDurationSec: number;
-  loop?: boolean;
   volume?: number;
 }
 
@@ -56,7 +39,6 @@ export function createClipFromSound({
   startSec,
   durationSec,
   timelineDurationSec,
-  loop = true,
   volume,
 }: CreateClipOptions): TimelineClip {
   const safeStart = clamp(snapToGrid(startSec), 0, timelineDurationSec - MIN_CLIP_SEC);
@@ -70,7 +52,6 @@ export function createClipFromSound({
     offsetSec: 0,
     volume: volume ?? sound.defaultVolume ?? 50,
     muted: false,
-    loop,
   };
 }
 
@@ -89,7 +70,6 @@ export function trimClipStart(
   clip: TimelineClip,
   newStartSec: number,
   timelineDurationSec: number,
-  contentDurationSec?: number,
 ): TimelineClip {
   const endSec = clipEndSec(clip);
   const minStart = Math.max(0, clip.startSec - clip.offsetSec);
@@ -98,10 +78,7 @@ export function trimClipStart(
   const delta = startSec - clip.startSec;
   if (delta === 0) return clip;
 
-  let offsetSec = Math.max(0, clip.offsetSec + delta);
-  if (clip.loop && contentDurationSec && contentDurationSec > 0) {
-    offsetSec = normalizeClipOffset(offsetSec, true, contentDurationSec);
-  }
+  const offsetSec = Math.max(0, clip.offsetSec + delta);
   return {
     ...clip,
     startSec,
@@ -118,7 +95,7 @@ export function trimClipEnd(
 ): TimelineClip {
   const minEnd = clip.startSec + MIN_CLIP_SEC;
   let maxEnd = timelineDurationSec;
-  if (!clip.loop && contentDurationSec && contentDurationSec > 0) {
+  if (contentDurationSec && contentDurationSec > 0) {
     maxEnd = Math.min(maxEnd, clip.startSec + Math.max(MIN_CLIP_SEC, contentDurationSec - clip.offsetSec));
   }
   const endSec = clamp(snapToGrid(newEndSec), minEnd, maxEnd);
@@ -134,7 +111,6 @@ export function trimClipEnd(
 export function splitClip(
   clip: TimelineClip,
   atSec: number,
-  contentDurationSec?: number,
 ): [TimelineClip, TimelineClip] | null {
   const local = roundSec(atSec - clip.startSec);
   if (local < MIN_CLIP_SEC || clip.durationSec - local < MIN_CLIP_SEC) {
@@ -146,17 +122,12 @@ export function splitClip(
     durationSec: local,
   };
 
-  let rightOffset = clip.offsetSec + local;
-  if (clip.loop && contentDurationSec && contentDurationSec > 0) {
-    rightOffset = normalizeClipOffset(rightOffset, true, contentDurationSec);
-  }
-
   const right: TimelineClip = {
     ...clip,
     id: createClipId(),
     startSec: roundSec(clip.startSec + local),
     durationSec: roundSec(clip.durationSec - local),
-    offsetSec: roundSec(rightOffset),
+    offsetSec: roundSec(clip.offsetSec + local),
   };
 
   return [left, right];

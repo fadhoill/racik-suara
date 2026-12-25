@@ -444,7 +444,7 @@ const SOUNDS: SoundSeed[] = [
     categorySlug: "urban",
     file: "urban/jalanan_kota.mp3",
     name: "Jalanan Kota",
-    description: "Denyut lalu lintas kota dari kejauhan.",
+    description: "Keramaian suara orang berinteraksi.",
     icon: "building-2",
     loopMode: "continuous",
     defaultVolume: 40,
