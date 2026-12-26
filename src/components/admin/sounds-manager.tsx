@@ -6,6 +6,18 @@ import {
   deleteSoundAction,
   toggleSoundActiveAction,
 } from "@/app/admin/actions";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { getSoundIcon } from "@/lib/icon-map";
 import {
   INITIAL_ADMIN_ACTION_STATE,
@@ -74,20 +86,29 @@ export function SoundsManager({ categories, sounds }: SoundsManagerProps) {
         </p>
       )}
 
-      {activeForm && (
-        <SoundFormPanel
-          key={
-            activeForm.type === "create"
-              ? "create"
-              : `update-${activeForm.sound.id}`
-          }
-          mode={activeForm.type === "create" ? "create" : "update"}
-          categories={categories}
-          sound={activeForm.type === "update" ? activeForm.sound : undefined}
-          onDone={handleDone}
-          onCancel={handleCancel}
-        />
-      )}
+      <Dialog
+        open={activeForm !== null}
+        onOpenChange={(open) => {
+          if (!open) setActiveForm(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto bg-surface text-ink ring-border sm:max-w-2xl">
+          {activeForm && (
+            <SoundFormPanel
+              key={
+                activeForm.type === "create"
+                  ? "create"
+                  : `update-${activeForm.sound.id}`
+              }
+              mode={activeForm.type === "create" ? "create" : "update"}
+              categories={categories}
+              sound={activeForm.type === "update" ? activeForm.sound : undefined}
+              onDone={handleDone}
+              onCancel={handleCancel}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <section className="space-y-3">
         {sounds.length === 0 && (
@@ -188,42 +209,68 @@ export function SoundsManager({ categories, sounds }: SoundsManagerProps) {
 }
 
 function SoundDeleteForm({ sound }: { sound: AdminSoundRow }) {
+  const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
     deleteSoundAction,
     INITIAL_ADMIN_ACTION_STATE,
   );
 
   return (
-    <div className="flex flex-col items-end gap-1">
-      <form
-        action={formAction}
-        onSubmit={(event) => {
-          const confirmed = window.confirm(
-            `Hapus suara "${sound.name}" beserta file audionya? Tindakan ini tidak bisa dibatalkan.`,
-          );
-          if (!confirmed) event.preventDefault();
-        }}
+    <>
+      <Button
+        type="button"
+        variant="destructive"
+        size="sm"
+        onClick={() => setOpen(true)}
+        className="rounded-full"
       >
-        <input type="hidden" name="id" value={sound.id} />
-        <button
-          type="submit"
-          disabled={pending}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {pending ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          ) : (
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>Hapus</span>
-        </button>
-      </form>
-      {state.status === "error" && state.message && (
-        <p role="alert" className="text-[11px] font-medium text-red-700">
-          {state.message}
-        </p>
-      )}
-    </div>
+        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Hapus</span>
+      </Button>
+
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent className="bg-surface text-ink ring-border">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-serif text-ink">
+              Hapus suara &quot;{sound.name}&quot;?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-muted-ink">
+              File audio di Vercel Blob ikut dihapus dan suara ini dikeluarkan
+              dari semua preset yang memakainya. Tindakan ini tidak bisa
+              dibatalkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <form action={formAction} className="space-y-3">
+            <input type="hidden" name="id" value={sound.id} />
+
+            {state.status === "error" && state.message && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+              >
+                {state.message}
+              </p>
+            )}
+
+            <AlertDialogFooter className="border-border bg-background/60">
+              <AlertDialogCancel disabled={pending}>Batal</AlertDialogCancel>
+              <AlertDialogAction type="submit" disabled={pending}>
+                {pending ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{pending ? "Menghapus..." : "Ya, hapus"}</span>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </form>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 

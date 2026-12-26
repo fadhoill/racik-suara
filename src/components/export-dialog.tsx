@@ -159,8 +159,7 @@ export function ExportDialog({
             </h2>
             <p className="text-xs leading-relaxed text-muted-ink">
               Dirender langsung di browser sebagai file{" "}
-              <strong>.{formatOption.extension}</strong> stereo tanpa membebani
-              server.
+              <strong>.{formatOption.extension}</strong>
             </p>
           </div>
           <button

@@ -19,7 +19,7 @@ export function StudioHeader({ totalSounds, totalPresets }: StudioHeaderProps) {
           </div>
 
           <h1 className="font-serif text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
-            Racik Bunyi
+            Racik Suara
           </h1>
 
           <p className="max-w-xl text-sm leading-relaxed text-muted-ink sm:text-base">

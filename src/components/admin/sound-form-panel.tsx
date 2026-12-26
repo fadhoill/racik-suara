@@ -8,8 +8,15 @@ import {
   useState,
 } from "react";
 import { upload } from "@vercel/blob/client";
-import { Loader2, Save, Upload, X } from "lucide-react";
+import { Loader2, Save, Upload } from "lucide-react";
 import { createSoundAction, updateSoundAction } from "@/app/admin/actions";
+import { Button } from "@/components/ui/button";
+import {
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { SOUND_ICON_NAMES } from "@/lib/icon-map";
 import {
   INITIAL_ADMIN_ACTION_STATE,
@@ -138,28 +145,17 @@ export function SoundFormPanel({
     localError ?? (state.status === "error" ? state.message : null);
 
   return (
-    <section className="rounded-2xl border border-primary/25 bg-surface p-5 sm:p-6">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-lg font-semibold text-ink">
-            {mode === "create" ? "Tambah Audio Baru" : `Edit "${sound?.name}"`}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-ink">
-            {mode === "create"
-              ? "Unggah file audio ke Vercel Blob lalu simpan metadata suara."
-              : "Kosongkan file audio bila tidak ingin mengganti berkas yang ada."}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={busy}
-          aria-label="Tutup form"
-          className="cursor-pointer rounded-full p-1.5 text-muted-ink transition-colors hover:bg-background hover:text-ink disabled:opacity-50"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
+    <div className="space-y-4">
+      <DialogHeader>
+        <DialogTitle className="font-serif text-lg font-semibold text-ink">
+          {mode === "create" ? "Tambah Audio Baru" : `Edit "${sound?.name}"`}
+        </DialogTitle>
+        <DialogDescription className="text-xs text-muted-ink">
+          {mode === "create"
+            ? "Unggah file audio ke Vercel Blob lalu simpan metadata suara."
+            : "Kosongkan file audio bila tidak ingin mengganti berkas yang ada."}
+        </DialogDescription>
+      </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {sound && <input type="hidden" name="id" value={sound.id} />}
@@ -371,29 +367,25 @@ export function SoundFormPanel({
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="submit"
+        <DialogFooter className="border-border bg-background/60">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
             disabled={busy}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
+            Batal
+          </Button>
+          <Button type="submit" disabled={busy}>
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
               <Save className="h-4 w-4" aria-hidden="true" />
             )}
             <span>{busy ? "Menyimpan..." : "Simpan suara"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={busy}
-            className="cursor-pointer rounded-full border border-border px-4 py-2.5 text-sm font-medium text-muted-ink transition-colors hover:text-ink disabled:opacity-50"
-          >
-            Batal
-          </button>
-        </div>
+          </Button>
+        </DialogFooter>
       </form>
-    </section>
+    </div>
   );
 }

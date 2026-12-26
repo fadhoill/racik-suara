@@ -3,13 +3,20 @@
   
 import { useEffect, useRef, useState, startTransition } from "react";
 import { useActionState } from "react";
-import { Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { createPresetAction, updatePresetAction } from "@/app/admin/actions";
+import {
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   INITIAL_ADMIN_ACTION_STATE,
   type AdminPresetRow,
   type AdminPresetSoundEntry,
 } from "@/types/admin";
+import { Button } from "@/components/ui/button";
 
 const inputClass =
   "w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20";
@@ -116,26 +123,15 @@ export function PresetFormPanel({
     localError ?? (state.status === "error" ? state.message : null);
 
   return (
-    <section className="rounded-2xl border border-primary/25 bg-surface p-5 sm:p-6">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-lg font-semibold text-ink">
-            {mode === "create" ? "Tambah Preset Baru" : `Edit "${preset?.name}"`}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-ink">
-            Atur kombinasi suara dan volumenya untuk satu suasana siap pakai.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={pending}
-          aria-label="Tutup form"
-          className="cursor-pointer rounded-full p-1.5 text-muted-ink transition-colors hover:bg-background hover:text-ink disabled:opacity-50"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
+    <div className="space-y-4">
+      <DialogHeader>
+        <DialogTitle className="font-serif text-lg font-semibold text-ink">
+          {mode === "create" ? "Tambah Preset Baru" : `Edit "${preset?.name}"`}
+        </DialogTitle>
+        <DialogDescription className="text-xs text-muted-ink">
+          Atur kombinasi suara dan volumenya untuk satu suasana siap pakai.
+        </DialogDescription>
+      </DialogHeader>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {preset && <input type="hidden" name="id" value={preset.id} />}
@@ -324,29 +320,25 @@ export function PresetFormPanel({
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="submit"
+        <DialogFooter className="border-border bg-background/60">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
             disabled={pending}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
+            Batal
+          </Button>
+          <Button type="submit" disabled={pending}>
             {pending ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
               <Save className="h-4 w-4" aria-hidden="true" />
             )}
             <span>{pending ? "Menyimpan..." : "Simpan preset"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={pending}
-            className="cursor-pointer rounded-full border border-border px-4 py-2.5 text-sm font-medium text-muted-ink transition-colors hover:text-ink disabled:opacity-50"
-          >
-            Batal
-          </button>
-        </div>
+          </Button>
+        </DialogFooter>
       </form>
-    </section>
+    </div>
   );
 }

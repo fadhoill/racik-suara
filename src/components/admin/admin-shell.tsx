@@ -53,7 +53,7 @@ export function AdminShell({ username, children }: AdminShellProps) {
               className="inline-flex items-center gap-2 font-serif text-lg font-semibold tracking-tight text-ink"
             >
               <AudioLines className="h-5 w-5 text-primary" aria-hidden="true" />
-              <span>Racik Bunyi Admin</span>
+              <span>Racik Suara Admin</span>
             </Link>
 
             <button

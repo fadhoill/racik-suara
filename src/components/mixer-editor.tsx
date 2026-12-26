@@ -768,7 +768,7 @@ export function MixerEditor({ catalog }: MixerEditorProps) {
                   className="h-3.5 w-3.5 text-accent"
                   aria-hidden="true"
                 />
-                <span>Racik Bunyi · Timeline Multi-Track</span>
+                <span>Racik Suara · Edit sesuka hati</span>
               </div>
               <h1 className="truncate font-serif text-lg font-semibold text-ink sm:text-xl">
                 {activePreset?.name ?? "Racikan Kustom"}
